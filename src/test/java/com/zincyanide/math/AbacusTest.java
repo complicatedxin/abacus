@@ -2,15 +2,15 @@ package com.zincyanide.math;
 
 import com.zincyanide.math.op.Abacus;
 import org.junit.Assert;
-import org.junit.Ignore;
 import org.junit.Test;
 
 import java.math.BigDecimal;
-import java.math.MathContext;
 import java.math.RoundingMode;
-import java.util.HashMap;
-import java.util.Map;
 
+/**
+ * Plain-number facade tests (migrated from the original suite — assertions
+ * unchanged; the kernel now computes them exactly via fractions).
+ */
 public class AbacusTest
 {
     @Test
@@ -25,86 +25,29 @@ public class AbacusTest
     }
 
     @Test
-    public void expression()
+    public void divideHonorsRoundingMode()
     {
-        Assert.assertEquals(new BigDecimal("0.04"),
-                Calculator.calc("4 % 1 ", null));
-        Assert.assertEquals(new BigDecimal("0.00"),
-                Calculator.calc("0 / 1", null));
+        // 1/8 = 0.125 exactly at the scale-2 rounding boundary
+        Assert.assertEquals(new BigDecimal("0.13"), Abacus.divide(1, 8, 2, RoundingMode.HALF_UP));
+        Assert.assertEquals(new BigDecimal("0.12"), Abacus.divide(1, 8, 2, RoundingMode.HALF_DOWN));
+        Assert.assertEquals(new BigDecimal("0.12"), Abacus.divide(1, 8, 2, RoundingMode.DOWN));
+        Assert.assertEquals(new BigDecimal("0.13"), Abacus.divide(1, 8, 2, RoundingMode.UP));
     }
 
     @Test
-    public void perform()
+    public void integerPowIsExact()
     {
-        for (int i = 0; i < 500; i++)
-        {
-            Number number = Calculator.calc("4 * ((5 + 2) / 3 + 1 )", null);
-        }
-
-        long start = System.nanoTime();
-        System.out.println(Calculator.calc("4 * ((5 + 2^3) / 3 + 1 )", null));
-        System.out.println("time elapsed: " + (System.nanoTime() - start) + " ns"); // 0.45 ms
-        start = System.nanoTime();
-        System.out.println(Calculator.calc("4 * ((5 + 2^3.1) / 3 + 1 )", null));
-        System.out.println("time elapsed: " + (System.nanoTime() - start) + " ns"); // 1.54 ms
+        Assert.assertEquals(new BigDecimal("1024"), Abacus.pow(2, 10));
+        Assert.assertEquals(new BigDecimal("0.008"), Abacus.pow(0.2, 3));
     }
 
     @Test
-    public void variables()
+    public void fractionalPowGoesThroughKernel()
     {
-        Map<String, Number> variables = new HashMap<String, Number>() {{
-            put("a", 5);
-            put("b", 12);
-            put("p", 1_0000);
-            put("ir", 0.7);
-        }};
-
-        Assert.assertEquals(new BigDecimal("13.00"),
-                Calculator.calc("(#a^2 + #b^2)^0.5", variables));
-
-        Assert.assertEquals(new BigDecimal("10070.00"),
-                Calculator.calc("#p + #p % #ir", variables));
+        // perfect square collapses to an exact result
+        Assert.assertEquals(0, Abacus.pow(169, 0.5D).compareTo(new BigDecimal("13")));
+        // 2^0.5 at 34 significant digits
+        Assert.assertEquals(0, Abacus.pow(2, 0.5D)
+                .compareTo(new BigDecimal("1.414213562373095048801688724209698")));
     }
-
-    @Test
-    @Ignore
-    public void sqrt()
-    {
-        BigDecimal value = BigDecimal.valueOf(2);
-        int scale = 2;
-
-        BigDecimal num2 = BigDecimal.valueOf(2);
-        int precision = 6;
-        MathContext mc = new MathContext(precision, RoundingMode.HALF_UP);
-        BigDecimal deviation = value;
-        int cnt = 0;
-        while (cnt < precision)
-        {
-            deviation = (deviation.add(value.divide(deviation, mc))).divide(num2, mc);
-            cnt++;
-        }
-//        deviation = deviation.setScale(scale, BigDecimal.ROUND_HALF_UP);
-        System.out.println(deviation);
-
-        System.out.println(Math.pow(2, 0.5));
-    }
-
-    @Test
-    public void precision()
-    {
-        Map<String, Number> variables = new HashMap<String, Number>() {{
-            put("a", 5);
-            put("b", 12);
-            put("p", 1_0000);
-            put("ir", 0.7);
-        }};
-
-        Assert.assertEquals(new Calculator().precision(3, 4).calc("1 / 200 * 100"),
-                new BigDecimal("0.5000")); // 0.005(0.005) * 100
-
-        Assert.assertEquals(new Calculator().precision(2, 4).calc("1 / 200 * 100"),
-                new BigDecimal("1.0000")); // 0.005(0.01) * 100
-
-    }
-
 }

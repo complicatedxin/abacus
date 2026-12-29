@@ -1,0 +1,14 @@
+abacus
+Copyright 2026 the abacus authors
+
+This product includes software derived from the Spring Framework
+(https://github.com/spring-projects/spring-framework), spring-expression
+module, version 5.3.22, licensed under the Apache License, Version 2.0:
+
+    Copyright 2002-2022 the original author or authors.
+
+The vendored source files in com.zincyanide.math.engine (Tokenizer, Token,
+TokenKind, ExpressionParser) have been modified for abacus: stripped to a
+pure numeric grammar, rewired to abacus' own AST nodes and evaluation
+kernel, and detached from the Spring runtime. Modification notices are
+included in each affected file header.

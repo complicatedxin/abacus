@@ -1,8 +1,25 @@
-package com.zincyanide.math.expression;
-
-import org.springframework.expression.spel.InternalParseException;
-import org.springframework.expression.spel.SpelMessage;
-import org.springframework.expression.spel.SpelParseException;
+/*
+ * Copyright 2002-2022 the original author or authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * Modifications for abacus: stripped to the pure numeric grammar — removed
+ * string literals, collection/navigation/selection/bean-reference/assignment
+ * tokens; numeric literal lexing (exponents, L/F/D suffixes, hexadecimal)
+ * retained verbatim from Spring. Own ParseException, no Spring runtime.
+ * Derived from Spring Framework 5.3.22 (spring-expression).
+ */
+package com.zincyanide.math.engine;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -70,27 +87,16 @@ class Tokenizer
             } else {
                 switch (ch) {
                     case '+':
-                        if (isTwoCharToken(TokenKind.INC)) {
-                            pushPairToken(TokenKind.INC);
-                        } else {
-                            pushCharToken(TokenKind.PLUS);
-                        }
+                        pushCharToken(TokenKind.PLUS);
                         break;
                     case '_': // the other way to start an identifier
                         lexIdentifier();
                         break;
                     case '-':
-                        if (isTwoCharToken(TokenKind.DEC)) {
-                            pushPairToken(TokenKind.DEC);
-                        } else {
-                            pushCharToken(TokenKind.MINUS);
-                        }
+                        pushCharToken(TokenKind.MINUS);
                         break;
                     case ':':
                         pushCharToken(TokenKind.COLON);
-                        break;
-                    case '.':
-                        pushCharToken(TokenKind.DOT);
                         break;
                     case ',':
                         pushCharToken(TokenKind.COMMA);
@@ -110,36 +116,15 @@ class Tokenizer
                     case ')':
                         pushCharToken(TokenKind.RPAREN);
                         break;
-                    case '[':
-                        pushCharToken(TokenKind.LSQUARE);
-                        break;
                     case '#':
                         pushCharToken(TokenKind.HASH);
                         break;
-                    case ']':
-                        pushCharToken(TokenKind.RSQUARE);
-                        break;
-                    case '{':
-                        pushCharToken(TokenKind.LCURLY);
-                        break;
-                    case '}':
-                        pushCharToken(TokenKind.RCURLY);
-                        break;
-                    case '@':
-                        pushCharToken(TokenKind.BEAN_REF);
-                        break;
                     case '^':
-                        if (isTwoCharToken(TokenKind.SELECT_FIRST)) {
-                            pushPairToken(TokenKind.SELECT_FIRST);
-                        } else {
-                            pushCharToken(TokenKind.POWER);
-                        }
+                        pushCharToken(TokenKind.POWER);
                         break;
                     case '!':
                         if (isTwoCharToken(TokenKind.NE)) {
                             pushPairToken(TokenKind.NE);
-                        } else if (isTwoCharToken(TokenKind.PROJECT)) {
-                            pushPairToken(TokenKind.PROJECT);
                         } else {
                             pushCharToken(TokenKind.NOT);
                         }
@@ -148,39 +133,27 @@ class Tokenizer
                         if (isTwoCharToken(TokenKind.EQ)) {
                             pushPairToken(TokenKind.EQ);
                         } else {
-                            pushCharToken(TokenKind.ASSIGN);
+                            raiseParseException(this.pos, "'=' is not supported (did you mean '=='?)");
                         }
                         break;
                     case '&':
                         if (isTwoCharToken(TokenKind.SYMBOLIC_AND)) {
                             pushPairToken(TokenKind.SYMBOLIC_AND);
                         } else {
-                            pushCharToken(TokenKind.FACTORY_BEAN_REF);
+                            raiseParseException(this.pos, "'&' is not supported (did you mean '&&'?)");
                         }
                         break;
                     case '|':
                         if (!isTwoCharToken(TokenKind.SYMBOLIC_OR)) {
-                            raiseParseException(this.pos, SpelMessage.MISSING_CHARACTER, "|");
+                            raiseParseException(this.pos, "'|' is not supported (did you mean '||'?)");
                         }
                         pushPairToken(TokenKind.SYMBOLIC_OR);
                         break;
                     case '?':
-                        if (isTwoCharToken(TokenKind.SELECT)) {
-                            pushPairToken(TokenKind.SELECT);
-                        } else if (isTwoCharToken(TokenKind.ELVIS)) {
-                            pushPairToken(TokenKind.ELVIS);
-                        } else if (isTwoCharToken(TokenKind.SAFE_NAVI)) {
-                            pushPairToken(TokenKind.SAFE_NAVI);
-                        } else {
-                            pushCharToken(TokenKind.QMARK);
-                        }
+                        pushCharToken(TokenKind.QMARK);
                         break;
                     case '$':
-                        if (isTwoCharToken(TokenKind.SELECT_LAST)) {
-                            pushPairToken(TokenKind.SELECT_LAST);
-                        } else {
-                            lexIdentifier();
-                        }
+                        lexIdentifier();
                         break;
                     case '>':
                         if (isTwoCharToken(TokenKind.GE)) {
@@ -215,21 +188,12 @@ class Tokenizer
                         // drift over white space
                         this.pos++;
                         break;
-                    case '\'':
-                        lexQuotedStringLiteral();
-                        break;
-                    case '"':
-                        lexDoubleQuotedStringLiteral();
-                        break;
                     case 0:
                         // hit sentinel at end of value
                         this.pos++;  // will take us to the end
                         break;
-                    case '\\':
-                        raiseParseException(this.pos, SpelMessage.UNEXPECTED_ESCAPE_CHAR);
-                        break;
                     default:
-                        throw new IllegalStateException("Cannot handle (" + (int) ch + ") '" + ch + "'");
+                        raiseParseException(this.pos, "unexpected character '" + ch + "'");
                 }
             }
         }
@@ -237,70 +201,16 @@ class Tokenizer
     }
 
 
-    // STRING_LITERAL: '\''! (APOS|~'\'')* '\''!;
-    private void lexQuotedStringLiteral()
-    {
-        int start = this.pos;
-        boolean terminated = false;
-        while (!terminated) {
-            this.pos++;
-            char ch = this.charsToProcess[this.pos];
-            if (ch == '\'') {
-                // may not be the end if the char after is also a '
-                if (this.charsToProcess[this.pos + 1] == '\'') {
-                    this.pos++;  // skip over that too, and continue
-                } else {
-                    terminated = true;
-                }
-            }
-            if (isExhausted()) {
-                raiseParseException(start, SpelMessage.NON_TERMINATING_QUOTED_STRING);
-            }
-        }
-        this.pos++;
-        this.tokens.add(new Token(TokenKind.LITERAL_STRING, subarray(start, this.pos), start, this.pos));
-    }
-
-    // DQ_STRING_LITERAL: '"'! (~'"')* '"'!;
-    private void lexDoubleQuotedStringLiteral()
-    {
-        int start = this.pos;
-        boolean terminated = false;
-        while (!terminated) {
-            this.pos++;
-            char ch = this.charsToProcess[this.pos];
-            if (ch == '"') {
-                // may not be the end if the char after is also a "
-                if (this.charsToProcess[this.pos + 1] == '"') {
-                    this.pos++;  // skip over that too, and continue
-                } else {
-                    terminated = true;
-                }
-            }
-            if (isExhausted()) {
-                raiseParseException(start, SpelMessage.NON_TERMINATING_DOUBLE_QUOTED_STRING);
-            }
-        }
-        this.pos++;
-        this.tokens.add(new Token(TokenKind.LITERAL_STRING, subarray(start, this.pos), start, this.pos));
-    }
-
     // REAL_LITERAL :
     // ('.' (DECIMAL_DIGIT)+ (EXPONENT_PART)? (REAL_TYPE_SUFFIX)?) |
     // ((DECIMAL_DIGIT)+ '.' (DECIMAL_DIGIT)+ (EXPONENT_PART)? (REAL_TYPE_SUFFIX)?) |
     // ((DECIMAL_DIGIT)+ (EXPONENT_PART) (REAL_TYPE_SUFFIX)?) |
     // ((DECIMAL_DIGIT)+ (REAL_TYPE_SUFFIX));
     // fragment INTEGER_TYPE_SUFFIX : ( 'L' | 'l' );
-    // fragment HEX_DIGIT :
-    // '0'|'1'|'2'|'3'|'4'|'5'|'6'|'7'|'8'|'9'|'A'|'B'|'C'|'D'|'E'|'F'|'a'|'b'|'c'|'d'|'e'|'f';
-    //
-    // fragment EXPONENT_PART : 'e' (SIGN)* (DECIMAL_DIGIT)+ | 'E' (SIGN)*
-    // (DECIMAL_DIGIT)+ ;
+    // fragment EXPONENT_PART : 'e' (SIGN)* (DECIMAL_DIGIT)+ | 'E' (SIGN)* (DECIMAL_DIGIT)+ ;
     // fragment SIGN : '+' | '-' ;
     // fragment REAL_TYPE_SUFFIX : 'F' | 'f' | 'D' | 'd';
-    // INTEGER_LITERAL
-    // : (DECIMAL_DIGIT)+ (INTEGER_TYPE_SUFFIX)?;
-
+    // INTEGER_LITERAL : (DECIMAL_DIGIT)+ (INTEGER_TYPE_SUFFIX)?;
     private void lexNumericLiteral(boolean firstCharIsZero)
     {
         boolean isReal = false;
@@ -343,12 +253,9 @@ class Tokenizer
             }
             while (isDigit(this.charsToProcess[this.pos]));
             if (this.pos == dotpos + 1) {
-                // the number is something like '3.'. It is really an int but may be
-                // part of something like '3.toString()'. In this case process it as
-                // an int and leave the dot as a separate token.
-                this.pos = dotpos;
-                pushIntToken(subarray(start, this.pos), false, start, this.pos);
-                return;
+                // something like '3.' — no member access in the numeric grammar,
+                // so this is simply an invalid number
+                raiseParseException(dotpos, "invalid number: trailing '.' without digits");
             }
         }
 
@@ -359,7 +266,7 @@ class Tokenizer
         // Is it a long ?
         if (isChar('L', 'l')) {
             if (isReal) {  // 3.4L - not allowed
-                raiseParseException(start, SpelMessage.REAL_CANNOT_BE_LONG);
+                raiseParseException(start, "real number cannot have 'L' suffix");
             }
             pushIntToken(subarray(start, endOfNumber), true, start, endOfNumber);
             this.pos++;
@@ -412,8 +319,8 @@ class Tokenizer
         while (isIdentifier(this.charsToProcess[this.pos]));
         char[] subarray = subarray(start, this.pos);
 
-        // Check if this is the alternative (textual) representation of an operator (see
-        // alternativeOperatorNames)
+        // Check if this is the alternative (textual) representation of an operator
+        // (see ALTERNATIVE_OPERATOR_NAMES)
         if ((this.pos - start) == 2 || (this.pos - start) == 3) {
             String asString = new String(subarray).toUpperCase();
             int idx = Arrays.binarySearch(ALTERNATIVE_OPERATOR_NAMES, asString);
@@ -437,11 +344,8 @@ class Tokenizer
     private void pushHexIntToken(char[] data, boolean isLong, int start, int end)
     {
         if (data.length == 0) {
-            if (isLong) {
-                raiseParseException(start, SpelMessage.NOT_A_LONG, this.expressionString.substring(start, end + 1));
-            } else {
-                raiseParseException(start, SpelMessage.NOT_AN_INTEGER, this.expressionString.substring(start, end));
-            }
+            raiseParseException(start, "not a valid hexadecimal number: "
+                    + this.expressionString.substring(start, Math.min(end + 1, this.expressionString.length())));
         }
         if (isLong) {
             this.tokens.add(new Token(TokenKind.LITERAL_HEXLONG, data, start, end));
@@ -464,9 +368,7 @@ class Tokenizer
         return Arrays.copyOfRange(this.charsToProcess, start, end);
     }
 
-    /**
-     * Check if this might be a two character token.
-     */
+    /** Check if this might be a two character token. */
     private boolean isTwoCharToken(TokenKind kind)
     {
         return (kind.tokenChars.length == 2 &&
@@ -474,18 +376,12 @@ class Tokenizer
                 this.charsToProcess[this.pos + 1] == kind.tokenChars[1]);
     }
 
-    /**
-     * Push a token of just one character in length.
-     */
     private void pushCharToken(TokenKind kind)
     {
         this.tokens.add(new Token(kind, this.pos, this.pos + 1));
         this.pos++;
     }
 
-    /**
-     * Push a token of two characters in length.
-     */
     private void pushPairToken(TokenKind kind)
     {
         this.tokens.add(new Token(kind, this.pos, this.pos + 2));
@@ -497,7 +393,7 @@ class Tokenizer
         this.tokens.add(new Token(kind, data, pos, pos + kind.getLength()));
     }
 
-    // ID: ('a'..'z'|'A'..'Z'|'_'|'$') ('a'..'z'|'A'..'Z'|'_'|'$'|'0'..'9'|DOT_ESCAPED)*;
+    // ID: ('a'..'z'|'A'..'Z'|'_'|'$') ('a'..'z'|'A'..'Z'|'_'|'$'|'0'..'9')*;
     private boolean isIdentifier(char ch)
     {
         return isAlphabetic(ch) || isDigit(ch) || ch == '_' || ch == '$';
@@ -553,14 +449,8 @@ class Tokenizer
         return (FLAGS[ch] & IS_HEXDIGIT) != 0;
     }
 
-    private boolean isExhausted()
+    private void raiseParseException(int start, String message)
     {
-        return (this.pos == this.max - 1);
+        throw new ParseException(this.expressionString, start, message);
     }
-
-    private void raiseParseException(int start, SpelMessage msg, Object... inserts)
-    {
-        throw new InternalParseException(new SpelParseException(this.expressionString, start, msg, inserts));
-    }
-
 }
